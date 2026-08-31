@@ -14,6 +14,15 @@ namespace RASLogAggregator.Services;
 /// On passe par un shell-out vers powershell.exe (Windows PowerShell 5.1) plutôt
 /// que par le SDK .NET : c'est là que le module RASAdmin est enregistré, et ça
 /// évite d'embarquer Microsoft.PowerShell.SDK (~50 Mo) dans l'exe.
+///
+/// IMPORTANT (multi-site) : la plupart des cmdlets Get-RAS* (Get-RASGateway,
+/// Get-RASEnrollmentServer, Get-RASConnectionBroker…) acceptent un paramètre
+/// -SiteId et, s'il est omis, ne renvoient QUE les objets du site de la
+/// Licensing Server. Dans une ferme multi-site (ex. Gateways hébergées dans un
+/// site DMZ séparé), un appel sans -SiteId renvoie silencieusement une liste
+/// vide pour ce rôle — ce n'est pas une erreur, juste un résultat incomplet.
+/// On énumère donc explicitement tous les sites via Get-RASSite et on interroge
+/// chaque rôle site par site.
 /// </summary>
 public class RasDiscoveryService
 {
@@ -34,13 +43,18 @@ $sec = ConvertTo-SecureString $pass -AsPlainText -Force
 New-RASSession -Server $server -Username $user -Password $sec | Out-Null
 
 $result = New-Object System.Collections.ArrayList
+$diag   = New-Object System.Collections.ArrayList
 
 function Add-Comp([string]$role, $objs) {
     foreach ($o in $objs) {
         $srv = $o.Server
         if (-not $srv) { $srv = $o.ServerName }
         if (-not $srv) { $srv = $o.FQDN }
-        if (-not $srv) { continue }
+        if (-not $srv) { $srv = $o.Name }
+        if (-not $srv) {
+            [void]$diag.Add(""$role : objet sans propriete Server/ServerName/FQDN/Name (Id=$($o.Id))"")
+            continue
+        }
         [void]$result.Add([pscustomobject]@{
             Role   = $role
             Server = [string]$srv
@@ -50,29 +64,53 @@ function Add-Comp([string]$role, $objs) {
     }
 }
 
-# Connection Brokers (RAS 21+ : Get-RASConnectionBroker ; RAS 20 : Get-RASBroker ; antérieur : Get-RASPA)
-try { Add-Comp 'Broker' (Get-RASConnectionBroker) }
-catch { try { Add-Comp 'Broker' (Get-RASBroker) }
-catch { try { Add-Comp 'Broker' (Get-RASPA) } catch { } } }
-
-# Secure Gateways
-try { Add-Comp 'Gateway' (Get-RASGateway) } catch { }
-
-# Enrollment Servers
-try { Add-Comp 'EnrollmentServer' (Get-RASEnrollmentServer) }
+# Enumération des sites. Si Get-RASSite est indisponible (anciennes versions),
+# on retombe sur un site 'par defaut' (equivalent a l'ancien comportement).
+try { $sites = @(Get-RASSite) }
 catch {
-    try {
-        $st = Get-RASEnrollmentServerStatus
-        Add-Comp 'EnrollmentServer' $st
-    } catch { }
+    [void]$diag.Add(""Get-RASSite: $($_.Exception.Message)"")
+    $sites = @([pscustomobject]@{ Id = $null; Name = 'default' })
+}
+if ($sites.Count -eq 0) { $sites = @([pscustomobject]@{ Id = $null; Name = 'default' }) }
+
+foreach ($site in $sites) {
+    $siteArgs = @{}
+    if ($null -ne $site.Id) { $siteArgs['SiteId'] = $site.Id }
+    $siteLabel = ""site $($site.Id) ($($site.Name))""
+
+    # Connection Brokers (RAS 21+ : Get-RASConnectionBroker ; RAS 20 : Get-RASBroker ; antérieur : Get-RASPA)
+    try { Add-Comp 'Broker' (Get-RASConnectionBroker @siteArgs) }
+    catch {
+        try { Add-Comp 'Broker' (Get-RASBroker @siteArgs) }
+        catch {
+            try { Add-Comp 'Broker' (Get-RASPA @siteArgs) }
+            catch { [void]$diag.Add(""Broker/$siteLabel : $($_.Exception.Message)"") }
+        }
+    }
+
+    # Secure Gateways
+    try { Add-Comp 'Gateway' (Get-RASGateway @siteArgs) }
+    catch { [void]$diag.Add(""Gateway/$siteLabel : $($_.Exception.Message)"") }
+
+    # Enrollment Servers
+    try { Add-Comp 'EnrollmentServer' (Get-RASEnrollmentServer @siteArgs) }
+    catch {
+        try { Add-Comp 'EnrollmentServer' (Get-RASEnrollmentServerStatus @siteArgs) }
+        catch { [void]$diag.Add(""Enrollment/$siteLabel : $($_.Exception.Message)"") }
+    }
 }
 
 try { Remove-RASSession | Out-Null } catch { }
 
-$result | ConvertTo-Json -Depth 4 -Compress
+[pscustomobject]@{
+    Components  = $result
+    Diagnostics = $diag
+} | ConvertTo-Json -Depth 4 -Compress
 ";
 
-    public async Task<List<RasComponent>> DiscoverAsync(string server, string user, SecureString password)
+    public record RasDiscoveryResult(List<RasComponent> Components, List<string> Diagnostics);
+
+    public async Task<RasDiscoveryResult> DiscoverAsync(string server, string user, SecureString password)
     {
         var scriptPath = Path.Combine(Path.GetTempPath(), $"ras_discover_{Guid.NewGuid():N}.ps1");
         await File.WriteAllTextAsync(scriptPath, Script, new UTF8Encoding(false));
@@ -115,33 +153,49 @@ $result | ConvertTo-Json -Depth 4 -Compress
         }
     }
 
-    private static List<RasComponent> ParseJson(string stdout)
+    private static RasDiscoveryResult ParseJson(string stdout)
     {
-        var list = new List<RasComponent>();
-        stdout = stdout.Trim();
-        if (string.IsNullOrEmpty(stdout)) return list;
+        var components = new List<RasComponent>();
+        var diagnostics = new List<string>();
 
-        // ConvertTo-Json renvoie un objet seul si un seul élément : on normalise en tableau.
-        if (!stdout.StartsWith("[")) stdout = "[" + stdout + "]";
+        stdout = stdout.Trim();
+        if (string.IsNullOrEmpty(stdout)) return new RasDiscoveryResult(components, diagnostics);
 
         using var doc = JsonDocument.Parse(stdout);
-        foreach (var el in doc.RootElement.EnumerateArray())
-        {
-            var c = new RasComponent
-            {
-                Role = GetStr(el, "Role"),
-                Server = GetStr(el, "Server")
-            };
-            if (el.TryGetProperty("Id", out var id) && id.ValueKind == JsonValueKind.Number)
-                c.Id = id.GetInt32();
-            if (el.TryGetProperty("SiteId", out var sid) && sid.ValueKind == JsonValueKind.Number)
-                c.SiteId = sid.GetInt32();
+        var root = doc.RootElement;
 
-            if (!string.IsNullOrWhiteSpace(c.Server))
-                list.Add(c);
+        if (root.TryGetProperty("Components", out var compsEl))
+        {
+            // ConvertTo-Json renvoie un objet seul (pas un tableau) si un seul élément.
+            foreach (var el in EnumerateArrayOrSingle(compsEl))
+            {
+                var c = new RasComponent
+                {
+                    Role = GetStr(el, "Role"),
+                    Server = GetStr(el, "Server")
+                };
+                if (el.TryGetProperty("Id", out var id) && id.ValueKind == JsonValueKind.Number)
+                    c.Id = id.GetInt32();
+                if (el.TryGetProperty("SiteId", out var sid) && sid.ValueKind == JsonValueKind.Number)
+                    c.SiteId = sid.GetInt32();
+
+                if (!string.IsNullOrWhiteSpace(c.Server))
+                    components.Add(c);
+            }
         }
-        return list;
+
+        if (root.TryGetProperty("Diagnostics", out var diagEl))
+        {
+            foreach (var el in EnumerateArrayOrSingle(diagEl))
+                if (el.ValueKind == JsonValueKind.String)
+                    diagnostics.Add(el.GetString() ?? "");
+        }
+
+        return new RasDiscoveryResult(components, diagnostics);
     }
+
+    private static IEnumerable<JsonElement> EnumerateArrayOrSingle(JsonElement el) =>
+        el.ValueKind == JsonValueKind.Array ? el.EnumerateArray() : new[] { el };
 
     private static string GetStr(JsonElement el, string name) =>
         el.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() ?? "" : "";
