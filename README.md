@@ -1,9 +1,14 @@
 ![FarmScope](docs/farmscope.jpg)
 # FarmScope
 
+[![Latest release](https://img.shields.io/github/v/release/moatib/farmscope?label=derni%C3%A8re%20version&style=flat-square)](https://github.com/moatib/farmscope/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/moatib/farmscope/total?label=t%C3%A9l%C3%A9chargements&style=flat-square)](https://github.com/moatib/farmscope/releases/latest)
+
 Outil Windows léger pour **agréger les logs de tous les composants d'une ferme Parallels RAS**
 (Connection Brokers, Secure Gateways, Enrollment Servers) dans une seule fenêtre, avec
 filtres, colorisation par sévérité, recherche et export CSV.
+
+### 📥 [Télécharger la dernière version](https://github.com/moatib/farmscope/releases/latest)
 
 > ⚠️ Projet **communautaire non officiel**, sans aucun lien avec Parallels / Alludo.
 > « Parallels » et « RAS » sont des marques de leurs détenteurs respectifs.
@@ -20,7 +25,7 @@ filtres, colorisation par sévérité, recherche et export CSV.
 
 ## Téléchargement
 
-Voir la page [Releases](../../releases). Deux variantes :
+👉 **[Dernière version](https://github.com/moatib/farmscope/releases/latest)** — ou parcourir tout l'historique sur la page [Releases](../../releases). Deux variantes :
 
 - **self-contained** : exe autonome, ne nécessite pas .NET installé (plus volumineux).
 - **framework-dependent** : léger, nécessite le **.NET 9 Desktop Runtime** :
