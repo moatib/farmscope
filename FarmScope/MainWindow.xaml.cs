@@ -138,7 +138,15 @@ public partial class MainWindow : Window
 
         try
         {
-            _components = await _discovery.DiscoverAsync(_server, _user, _password);
+            var result = await _discovery.DiscoverAsync(_server, _user, _password);
+            _components = result.Components;
+
+            // Diagnostics PowerShell (rôles/sites en erreur) : jamais bloquant,
+            // affiché dans l'infobulle du statut pour investigation.
+            StatusText.ToolTip = result.Diagnostics.Count > 0
+                ? string.Join("\n", result.Diagnostics.Take(30))
+                : null;
+
             if (_components.Count == 0)
             {
                 Status(Loc.T("st_no_components"));
@@ -149,7 +157,12 @@ public partial class MainWindow : Window
             PopulateFilters();
             RefreshBtn.IsEnabled = true;
             SetBusy(false); // libère le drapeau « occupé » : sinon RefreshLogsAsync sort aussitôt
-            Status(Loc.F("st_found", _components.Count));
+
+            var statusMsg = Loc.F("st_found", _components.Count);
+            if (result.Diagnostics.Count > 0)
+                statusMsg += Loc.F("st_found_diag", result.Diagnostics.Count);
+            Status(statusMsg);
+
             await RefreshLogsAsync();
         }
         catch (Exception ex)
@@ -275,7 +288,42 @@ public partial class MainWindow : Window
 
     private void Filter_Changed(object sender, RoutedEventArgs e) => _view?.Refresh();
     private void Filter_Changed(object sender, TextChangedEventArgs e) => _view?.Refresh();
-    private void Filter_Changed(object sender, SelectionChangedEventArgs e) => _view?.Refresh();
+
+    private void Filter_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        // Changer de Rôle restreint la liste Serveur aux seuls serveurs portant ce rôle.
+        if (ReferenceEquals(sender, RoleFilter))
+            UpdateServerFilterForRole();
+
+        _view?.Refresh();
+    }
+
+    /// <summary>
+    /// Repeuple ServerFilter d'après le rôle actuellement sélectionné (ou tous les
+    /// serveurs si "(tous)"). Conserve la sélection Serveur en cours si elle reste
+    /// valide pour ce rôle, sinon revient sur "(tous)".
+    /// </summary>
+    private void UpdateServerFilterForRole()
+    {
+        if (_components.Count == 0) return;
+
+        var current = ServerFilter.SelectedItem as string;
+
+        IEnumerable<string> scoped = RoleFilter.SelectedIndex > 0 && RoleFilter.SelectedItem is string role
+            ? _components.Where(c => string.Equals(c.Role, role, StringComparison.Ordinal)).Select(c => c.Server)
+            : _components.Select(c => c.Server);
+
+        var servers = scoped.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(s => s).ToList();
+
+        ServerFilter.Items.Clear();
+        ServerFilter.Items.Add(Loc.T("filter_all"));
+        foreach (var s in servers) ServerFilter.Items.Add(s);
+
+        if (current != null && servers.Contains(current, StringComparer.OrdinalIgnoreCase))
+            ServerFilter.SelectedItem = current;
+        else
+            ServerFilter.SelectedIndex = 0;
+    }
 
     private bool FilterPredicate(object obj)
     {
