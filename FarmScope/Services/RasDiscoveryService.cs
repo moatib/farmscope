@@ -50,9 +50,10 @@ function Add-Comp([string]$role, $objs) {
     }
 }
 
-# Connection Brokers (RAS 20+ : Get-RASBroker ; antérieur : Get-RASPA = Publishing Agents)
-try { Add-Comp 'Broker' (Get-RASBroker) }
-catch { try { Add-Comp 'Broker' (Get-RASPA) } catch { } }
+# Connection Brokers (RAS 21+ : Get-RASConnectionBroker ; RAS 20 : Get-RASBroker ; antérieur : Get-RASPA)
+try { Add-Comp 'Broker' (Get-RASConnectionBroker) }
+catch { try { Add-Comp 'Broker' (Get-RASBroker) }
+catch { try { Add-Comp 'Broker' (Get-RASPA) } catch { } } }
 
 # Secure Gateways
 try { Add-Comp 'Gateway' (Get-RASGateway) } catch { }
