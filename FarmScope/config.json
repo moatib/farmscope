@@ -4,8 +4,8 @@
   "AdminShare": "C$",
   "LogSubPath": "ProgramData\\Parallels\\RASLogs",
 
-  "_comment_local": "ForceLocal=true : lit tout en local (test mono-serveur). Remettre false pour multi-serveurs. ExtraLocalNames : noms RAS a traiter comme locaux.",
-  "ForceLocal": true,
+  "_comment_local": "ForceLocal=true force la lecture EN LOCAL pour TOUS les composants (utile uniquement pour un test mono-serveur sur le poste qui execute FarmScope). Piege connu : si ForceLocal reste a true en usage normal, les composants distants (Gateway, EnrollmentServer...) semblent 'vides' car FarmScope lit le ProgramData local au lieu du partage UNC du bon serveur, sans erreur visible. Toujours remettre false en production / multi-serveurs. ExtraLocalNames : noms RAS a traiter comme locaux (ex. alias du poste FarmScope lui-meme).",
+  "ForceLocal": false,
   "ExtraLocalNames": [],
 
   "MaxLinesPerFile": 15000,
