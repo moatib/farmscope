@@ -12,6 +12,10 @@ public class LogEntry
     public string Message { get; set; } = "";
     public int LineNumber { get; set; }
 
+    /// <summary>Renseignés uniquement pour les événements Windows.</summary>
+    public int? EventId { get; set; }
+    public IReadOnlyDictionary<string, string>? EventData { get; set; }
+
     /// <summary>Colonne affichée : timestamp parsé ou texte brut en repli.</summary>
     public string TimeDisplay =>
         Timestamp.HasValue ? Timestamp.Value.ToString("yyyy-MM-dd HH:mm:ss.fff") : RawTimestamp;

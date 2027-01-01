@@ -9,6 +9,22 @@
   "ExtraLocalNames": [],
 
   "MaxLinesPerFile": 15000,
+  "MaxBytesPerFile": 16777216,
+
+  "_comment_perf": "DiscoveryTimeoutSeconds : duree max de la decouverte (30-900) ; les sites deja lus sont conserves. MaxParallelServers : serveurs lus en parallele.",
+  "DiscoveryTimeoutSeconds": 180,
+  "MaxParallelServers": 8,
+
+  "_comment_auth": "Vue Authentification. DomainControllers / CertificateAuthorities : lus via le journal Windows uniquement (un compte du groupe Event Log Readers suffit). NlaUsers : compte(s) NLA de RAS, dont l'echec d'ouverture de session sur RDSH est normal.",
+  "_comment_ntlm": "AllowNtlm=false : avec un compte T1/T2, Kerberos est impose pour les journaux Windows et C$ refuse les adresses IP. Laisser false sauf impossibilite.",
+  "AllowNtlm": false,
+
+  "DomainControllers": [],
+  "CertificateAuthorities": [],
+  "NlaUsers": [ "NLAUser" ],
+  "EventLookbackHours": 24,
+  "MaxEventsPerLog": 300,
+
   "Encoding": "utf-8",
 
   "_comment_regex": "Format RAS observe : [I 00/.../T.../P...] dd-MM-yy HH:MM:SS - message. Lettre dans le crochet = severite (I/E/W/D).",
@@ -43,7 +59,15 @@
       "HTML5GW.log"
     ],
     "EnrollmentServer": [
-      "EnrollServer.log"
+      "EnrollServer.log",
+      "EnrolServer.log"
+    ],
+    "RDSHost": [
+      "tsagent.log",
+      "CertLogonCredProv.log",
+      "rasksp.log",
+      "RasExt.log",
+      "LsassSCardMgr.log"
     ]
   }
 }

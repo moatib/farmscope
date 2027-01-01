@@ -1,17 +1,20 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using RASLogAggregator.Models;
 
 namespace RASLogAggregator.Services;
 
 /// <summary>
-/// Monte un partage UNC (\\serveur\C$) avec des identifiants Windows alternatifs.
-/// À utiliser dans un using : le partage est démonté à la libération.
+/// Monte un partage UNC (\\serveur\C$) avec un compte Windows explicite, et le démonte à la
+/// libération. Toute erreur est levée, y compris 1219 (session déjà ouverte avec un autre
+/// compte) : continuer lirait le serveur avec un compte qui n'est pas celui demandé.
 /// </summary>
 public sealed class NetworkConnection : IDisposable
 {
+    private const int ErrorSessionCredentialConflict = 1219;
     private readonly string _networkName;
 
-    public NetworkConnection(string networkName, string username, string password)
+    public NetworkConnection(string networkName, AdminCredential credential)
     {
         _networkName = networkName;
 
@@ -23,24 +26,39 @@ public sealed class NetworkConnection : IDisposable
             RemoteName = networkName
         };
 
-        int result = WNetAddConnection2(netResource, password, username, 0);
-        // 1219 = identifiants en conflit avec une session existante : on tolère.
-        if (result != 0 && result != 1219)
-            throw new Win32Exception(result, $"Connexion à {networkName} impossible (code {result}).");
+        IntPtr passPtr = Marshal.SecureStringToGlobalAllocUnicode(credential.Password);
+        int result;
+        try
+        {
+            result = WNetAddConnection2(netResource, passPtr, credential.User, 0);
+        }
+        finally
+        {
+            Marshal.ZeroFreeGlobalAllocUnicode(passPtr);
+        }
+
+        if (result == ErrorSessionCredentialConflict)
+            throw new Win32Exception(result, Loc.T("err_smb_conflict"));
+        if (result != 0)
+            throw new Win32Exception(result);
     }
 
     public void Dispose()
     {
-        try { WNetCancelConnection2(_networkName, 0, true); } catch { /* best effort */ }
+        try { WNetCancelConnection2(_networkName, 0, false); } catch { /* best effort */ }
     }
 
-    [DllImport("mpr.dll")]
-    private static extern int WNetAddConnection2(NetResource netResource, string? password, string? username, int flags);
+    // System32 uniquement : une mpr.dll piégée à côté de l'exe recevrait le mot de passe.
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("mpr.dll", CharSet = CharSet.Unicode, EntryPoint = "WNetAddConnection2W")]
+    private static extern int WNetAddConnection2(NetResource netResource, IntPtr password, string? username, int flags);
 
-    [DllImport("mpr.dll")]
+    // System32 uniquement : une mpr.dll piégée à côté de l'exe recevrait le mot de passe.
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("mpr.dll", CharSet = CharSet.Unicode, EntryPoint = "WNetCancelConnection2W")]
     private static extern int WNetCancelConnection2(string name, int flags, bool force);
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private class NetResource
     {
         public ResourceScope Scope;
