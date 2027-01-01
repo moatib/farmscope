@@ -10,6 +10,14 @@ public class UserSettings
     public string Theme { get; set; } = "Dark";       // Dark | Light
     public string Language { get; set; } = "";         // fr | en | de ("" = langue de l'OS)
 
+    // Affectation des comptes (Current | T1 | T2). Aucun identifiant n'est enregistré.
+    public string SlotInfrastructure { get; set; } = "Current";
+    public string SlotEnrollment { get; set; } = "Current";
+    public string SlotDirectory { get; set; } = "Current";
+    public string SlotRdsh { get; set; } = "Current";
+    public bool IncludeRdsh { get; set; }
+    public string RdshFilter { get; set; } = "";
+
     private static string FilePath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                      "FarmScope", "settings.json");

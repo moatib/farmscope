@@ -1,6 +1,6 @@
 name: release
 
-# Déclenché en poussant un tag de version, ex. : git tag v1.0.0 && git push --tags
+# Déclenché en poussant un tag de version, ex. : git tag v1.2.0 && git push --tags
 on:
   push:
     tags: [ 'v*' ]
@@ -11,58 +11,66 @@ permissions:
 
 env:
   PROJECT: FarmScope/FarmScope.csproj
-  # Signature activée seulement si les secrets Trusted Signing sont présents.
+  # Signature activée seulement si les secrets Artifact Signing (ex-Trusted Signing) sont présents.
   SIGN_ENABLED: ${{ secrets.AZURE_CLIENT_ID != '' && 'true' || 'false' }}
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Version depuis le tag
         id: ver
         shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $v = "${{ github.ref_name }}".TrimStart('v')
-          if ([string]::IsNullOrWhiteSpace($v) -or $v -eq "${{ github.ref_name }}") { $v = "0.0.0-dev" }
-          echo "version=$v" >> $env:GITHUB_OUTPUT
+          $v = "$env:REF_NAME".TrimStart('v')
+          if ($v -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$') { $v = "0.0.0-dev" }
+          "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: Restore
         run: dotnet restore $env:PROJECT
 
       - name: Publish (self-contained, exe unique)
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        shell: pwsh
         run: >
           dotnet publish $env:PROJECT
           -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:Version=${{ steps.ver.outputs.version }}
+          -p:Version=$env:VERSION
           -o publish/self-contained
 
       - name: Publish (framework-dependent, léger)
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        shell: pwsh
         run: >
           dotnet publish $env:PROJECT
           -c Release -r win-x64 --self-contained false
           -p:PublishSingleFile=true
-          -p:Version=${{ steps.ver.outputs.version }}
+          -p:Version=$env:VERSION
           -o publish/framework-dependent
 
-      # ---- Signature (optionnelle) via Microsoft Trusted Signing ----
+      # ---- Signature (optionnelle) via Microsoft Artifact Signing (ex-Trusted Signing) ----
       # S'exécute uniquement si les secrets sont configurés dans le dépôt.
       # Voir RELEASING.md pour la liste des secrets et l'alternative SignPath (gratuite OSS).
-      - name: Sign with Trusted Signing
+      - name: Sign with Artifact Signing
         if: env.SIGN_ENABLED == 'true'
-        uses: azure/trusted-signing-action@v0.5.0   # vérifier le dernier tag de l'action
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
           azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
           endpoint: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
-          trusted-signing-account-name: ${{ secrets.TRUSTED_SIGNING_ACCOUNT }}
+          signing-account-name: ${{ secrets.TRUSTED_SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ secrets.TRUSTED_SIGNING_PROFILE }}
           files-folder: ${{ github.workspace }}\publish
           files-folder-filter: exe
@@ -73,8 +81,10 @@ jobs:
 
       - name: Packaging + hashes SHA256
         shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          $v = "${{ steps.ver.outputs.version }}"
+          $v = $env:VERSION
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path publish/self-contained/*    -DestinationPath "dist/FarmScope-$v-win-x64-selfcontained.zip" -Force
           Compress-Archive -Path publish/framework-dependent/* -DestinationPath "dist/FarmScope-$v-win-x64-framework.zip" -Force
@@ -89,7 +99,7 @@ jobs:
         run: Write-Host "::warning::Binaires NON signés (aucun secret de signature configuré). SmartScreen avertira les utilisateurs."
 
       - name: Créer la Release GitHub
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           name: FarmScope ${{ steps.ver.outputs.version }}
           generate_release_notes: true
@@ -99,7 +109,7 @@ jobs:
             | File | For whom / Pour qui |
             |---|---|
             | **`…-selfcontained.zip`** | Works out of the box, no .NET required. Larger download. / Fonctionne tel quel, aucun .NET requis. Plus volumineux. |
-            | **`…-framework.zip`** | Lightweight. Requires .NET 9 Desktop Runtime: `winget install Microsoft.DotNet.DesktopRuntime.9` / Léger. Nécessite le .NET 9 Desktop Runtime. |
+            | **`…-framework.zip`** | Lightweight. Requires .NET 10 Desktop Runtime: `winget install Microsoft.DotNet.DesktopRuntime.10` / Léger. Nécessite le .NET 10 Desktop Runtime. |
 
             Both contain `FarmScope.exe` + `config.json` (keep them together).
             Verify integrity with the `.sha256` files. / Vérifiez l'intégrité avec les fichiers `.sha256`.

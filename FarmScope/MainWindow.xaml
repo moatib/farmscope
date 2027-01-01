@@ -1,6 +1,7 @@
 <Window x:Class="RASLogAggregator.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="clr-namespace:RASLogAggregator.Views"
         Title="FarmScope" Height="760" Width="1360"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource Bg}" Foreground="{DynamicResource Fg}"
@@ -36,11 +37,14 @@
         <!-- Barre d'outils -->
         <Border DockPanel.Dock="Top" Background="{DynamicResource BgHeader}" Padding="12,8">
             <StackPanel Orientation="Horizontal">
+                <Button x:Name="LogsTab" Click="LogsTab_Click" FontWeight="SemiBold"/>
+                <Button x:Name="AuthTab" Click="AuthTab_Click" FontWeight="SemiBold" Margin="0,0,20,0"/>
                 <Button x:Name="ConnectBtn" Content="Connexion / Découverte" Click="Connect_Click"/>
                 <Button x:Name="RefreshBtn" Content="↻ Rafraîchir" Click="Refresh_Click" IsEnabled="False"/>
                 <CheckBox x:Name="AutoRefreshCheck" Content="Auto" Checked="AutoRefresh_Changed"
                           Unchecked="AutoRefresh_Changed" Margin="6,0,4,0"/>
                 <ComboBox x:Name="IntervalCombo" Width="80" SelectedIndex="1" Margin="0,0,16,0"
+                          SelectionChanged="IntervalCombo_SelectionChanged"
                           Background="{DynamicResource BgPanel}" Foreground="#202020">
                     <ComboBoxItem Content="10 s" Tag="10"/>
                     <ComboBoxItem Content="30 s" Tag="30"/>
@@ -58,7 +62,7 @@
         </Border>
 
         <!-- Filtres : pills de sévérité (filtre + compteur) et combos -->
-        <Border DockPanel.Dock="Top" Background="{DynamicResource BgPanel}" Padding="12,7">
+        <Border x:Name="LogFilterBar" DockPanel.Dock="Top" Background="{DynamicResource BgPanel}" Padding="12,7">
             <StackPanel Orientation="Horizontal">
                 <CheckBox x:Name="ChkError" Content="Error" IsChecked="True" Click="Filter_Changed"
                           Style="{StaticResource SeverityChip}"
@@ -103,8 +107,10 @@
             </DockPanel>
         </Border>
 
-        <!-- Zone centrale : grille + détail -->
+        <!-- Zone centrale : vue Logs ou vue Authentification -->
         <Grid>
+        <v:AuthView x:Name="AuthPanel" Visibility="Collapsed"/>
+        <Grid x:Name="LogPanel">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" MinHeight="200"/>
                 <RowDefinition Height="Auto"/>
@@ -203,6 +209,7 @@
                          Background="{DynamicResource BgPanel}" Foreground="{DynamicResource Fg}"
                          FontFamily="{StaticResource MonoFont}" FontSize="12.5" Padding="10"/>
             </Border>
+        </Grid>
         </Grid>
     </DockPanel>
 </Window>

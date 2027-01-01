@@ -23,6 +23,11 @@ public partial class AboutWindow : Window
 
     private void Link_RequestNavigate(object sender, RequestNavigateEventArgs e)
     {
+        if (e.Uri is not { Scheme: "https" })
+        {
+            e.Handled = true;
+            return;
+        }
         try
         {
             Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });

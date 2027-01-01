@@ -25,6 +25,8 @@ filters, severity color-coding, search and CSV export.
 - Reads logs locally or over remote servers' **admin C$ shares**.
 - Aggregated, timestamp-sorted view with **Error/Warn color-coding** and a multi-line detail pane.
 - Filters by **severity, role, server and file** (e.g. every `controller.log` in the farm), plus full-text search.
+- **Authentication view**: SAML / Enrollment Server errors grouped by cause with the recommended action, from RAS logs and Windows event logs.
+- Optional **RDSH** collection, with separate **T1 / T2 admin accounts** per scope.
 - Parses the RAS log format (`[I …] dd-MM-yy HH:MM:SS - message`), with encoding auto-detection (UTF-8/UTF-16).
 - Toggleable **dark / light theme** (preference remembered) and **FR / EN / DE** UI (defaults to the detected Windows language).
 - Fully **configurable without recompiling**, via `config.json`.
@@ -34,8 +36,8 @@ filters, severity color-coding, search and CSV export.
 👉 **[Latest version](https://github.com/moatib/farmscope/releases/latest)** — or browse the full history on the [Releases](../../releases) page. Two variants:
 
 - **self-contained**: standalone exe, no .NET installation required (larger download).
-- **framework-dependent**: lightweight, requires the **.NET 9 Desktop Runtime**:
-  `winget install Microsoft.DotNet.DesktopRuntime.9`
+- **framework-dependent**: lightweight, requires the **.NET 10 Desktop Runtime**:
+  `winget install Microsoft.DotNet.DesktopRuntime.10`
 
 Verify integrity with the `.sha256` file shipped alongside each archive.
 
@@ -52,14 +54,14 @@ The RAS PowerShell module must be present on the machine running the tool
 
 Editable next to the exe, no recompile needed: role→files mapping, parsing regex,
 encoding, `ForceLocal` (read everything locally for a single-server test), `ExtraLocalNames`.
-Details in [RASLogAggregator/README.md](RASLogAggregator/README.md).
+Details in [FarmScope/README.md](FarmScope/README.md).
 
 ### Building from source
 
-Prerequisite: **.NET 9 SDK** (`winget install Microsoft.DotNet.SDK.9`).
+Prerequisite: **.NET 10 SDK** (`winget install Microsoft.DotNet.SDK.10`).
 
 ```powershell
-cd RASLogAggregator
+cd FarmScope
 dotnet run                      # run in dev
 dotnet publish -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
@@ -98,6 +100,8 @@ filtres, colorisation par sévérité, recherche et export CSV.
 - Lecture des logs en local ou sur les **partages admin C$** des serveurs distants.
 - Vue agrégée triée par horodatage, **colorisation** Error/Warn, panneau de détail multi-lignes.
 - Filtres par **sévérité, rôle, serveur et fichier** (ex. tous les `controller.log` de la ferme) + recherche plein texte.
+- **Vue Authentification** : erreurs SAML / Enrollment Server regroupées par cause, avec l'action recommandée, à partir des logs RAS et des journaux Windows.
+- Collecte **RDSH** facultative, avec des **comptes admin T1 / T2** distincts par périmètre.
 - Parsing du format de log RAS (`[I …] dd-MM-yy HH:MM:SS - message`), détection d'encodage (UTF-8/UTF-16).
 - **Thème sombre / clair** commutable (préférence mémorisée) et interface **FR / EN / DE** (langue Windows détectée par défaut).
 - Tout est **configurable** sans recompiler via `config.json`.
@@ -107,8 +111,8 @@ filtres, colorisation par sévérité, recherche et export CSV.
 👉 **[Dernière version](https://github.com/moatib/farmscope/releases/latest)** — ou parcourir tout l'historique sur la page [Releases](../../releases). Deux variantes :
 
 - **self-contained** : exe autonome, ne nécessite pas .NET installé (plus volumineux).
-- **framework-dependent** : léger, nécessite le **.NET 9 Desktop Runtime** :
-  `winget install Microsoft.DotNet.DesktopRuntime.9`
+- **framework-dependent** : léger, nécessite le **.NET 10 Desktop Runtime** :
+  `winget install Microsoft.DotNet.DesktopRuntime.10`
 
 Vérifie l'intégrité avec le fichier `.sha256` fourni à côté de chaque archive.
 
@@ -125,14 +129,14 @@ Le module PowerShell RAS doit être présent sur la machine qui exécute l'outil
 
 Éditable à côté de l'exe, sans recompiler : mapping rôle→fichiers, regex de parsing,
 encodage, `ForceLocal` (tout lire en local pour un test mono-serveur), `ExtraLocalNames`.
-Détails dans [RASLogAggregator/README.md](RASLogAggregator/README.md).
+Détails dans [FarmScope/README.md](FarmScope/README.md).
 
 ### Compiler depuis les sources
 
-Prérequis : **.NET 9 SDK** (`winget install Microsoft.DotNet.SDK.9`).
+Prérequis : **.NET 10 SDK** (`winget install Microsoft.DotNet.SDK.10`).
 
 ```powershell
-cd RASLogAggregator
+cd FarmScope
 dotnet run                      # lancer en dev
 dotnet publish -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true

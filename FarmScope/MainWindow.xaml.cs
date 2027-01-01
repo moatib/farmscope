@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.IO;
+using System.Security;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,17 +16,24 @@ namespace RASLogAggregator;
 public partial class MainWindow : Window
 {
     private readonly AppConfig _cfg = AppConfig.Load();
-    private readonly RasDiscoveryService _discovery = new();
-    private LogReaderService _reader = null!;
+    private readonly RasDiscoveryService _discovery;
+    private readonly LogReaderService _reader;
+    private readonly EventLogCollector _events;
+    private readonly AuthAnalyzer _analyzer;
 
     private readonly List<LogEntry> _all = new();
     private ICollectionView? _view;
 
     private List<RasComponent> _components = new();
     private string _server = "", _user = "";
-    private System.Security.SecureString? _password;
-    private bool _useAltCreds;
-    private string _shareUser = "", _sharePass = "";
+    private SecureString? _password;
+    private CredentialPlan _plan = new();
+    private bool _includeRdsh;
+    private string _rdshFilter = "";
+    private int _discoveryWarnings;
+
+    private bool _authMode;      // vue Authentification affichée
+    private bool _authLoaded;    // analyse faite depuis la dernière découverte
 
     private readonly DispatcherTimer _timer = new();
     private bool _busy;
@@ -34,13 +42,18 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _discovery = new RasDiscoveryService(_cfg);
         _reader = new LogReaderService(_cfg);
+        _events = new EventLogCollector(_cfg, _reader);
+        _analyzer = new AuthAnalyzer(_cfg);
+        AuthPanel.CountChanged += UpdateShownCount;
         _timer.Tick += async (_, _) => await RefreshLogsAsync();
 
         // État initial : langue + thème depuis les préférences
         LangCombo.SelectedIndex = Loc.Lang switch { "fr" => 0, "de" => 2, _ => 1 };
         ThemeBtn.Content = ThemeManager.Current == "Dark" ? "☀" : "🌙";
         ApplyLocalization();
+        ShowView(auth: false);
         _uiReady = true;
 
         Loaded += async (_, _) => await PromptConnectAsync();
@@ -55,6 +68,9 @@ public partial class MainWindow : Window
         ConnectBtn.Content = Loc.T("btn_connect");
         RefreshBtn.Content = Loc.T("btn_refresh");
         ExportBtn.Content = Loc.T("btn_export");
+        LogsTab.Content = Loc.T("tab_logs");
+        AuthTab.Content = Loc.T("tab_auth");
+        AuthPanel.ApplyLocalization();
         SearchLabel.Content = Loc.T("lbl_search");
         RoleLabel.Text = Loc.T("lbl_role");
         ServerLabel.Text = Loc.T("lbl_server");
@@ -118,60 +134,115 @@ public partial class MainWindow : Window
 
     private async Task PromptConnectAsync()
     {
-        var dlg = new ConnectionWindow { Owner = this };
-        if (dlg.ShowDialog() != true) return;
+        // L'auto-refresh est suspendu : un cycle lancé derrière la fenêtre de connexion
+        // occuperait l'application et ferait ignorer la nouvelle connexion.
+        _timer.Stop();
+        try
+        {
+            var dlg = new ConnectionWindow { Owner = this };
+            if (dlg.ShowDialog() != true) return;
 
-        _server = dlg.Server;
-        _user = dlg.User;
-        _password = dlg.Password;
-        _useAltCreds = dlg.UseAltShareCreds;
-        _shareUser = dlg.ShareUser;
-        _sharePass = dlg.SharePassword;
+            _password?.Dispose();
+            _plan.Dispose();
 
-        await DiscoverAsync();
+            _server = dlg.Server;
+            _user = dlg.User;
+            _password = dlg.Password;
+            _plan = dlg.Plan;
+            _includeRdsh = dlg.IncludeRdsh;
+            _rdshFilter = dlg.RdshFilter;
+
+            await DiscoverAsync();
+        }
+        finally { UpdateAutoRefreshTimer(); }
     }
 
     private async Task DiscoverAsync()
     {
         if (_busy || _password == null) return;
         SetBusy(true, Loc.F("st_discovering", _server));
+        StatusText.ToolTip = null;
+        _discoveryWarnings = 0;
+        _authLoaded = false;
 
         try
         {
-            var result = await _discovery.DiscoverAsync(_server, _user, _password);
-            _components = result.Components;
+            var result = await _discovery.DiscoverAsync(_server, _user, _password, _includeRdsh);
+            _components = FilterRdsh(result.Components, result.Diagnostics);
+            _plan.ResolveServers(_components.Concat(_cfg.DirectoryHosts()),
+                (srv, slot) => result.Diagnostics.Add(Loc.F("disc_slot_conflict", srv, SlotName(slot))));
 
-            // Diagnostics PowerShell (rôles/sites en erreur) : jamais bloquant,
-            // affiché dans l'infobulle du statut pour investigation.
-            StatusText.ToolTip = result.Diagnostics.Count > 0
+            // Diagnostics (rôles/sites en erreur) : non bloquants. Leur nombre reste affiché
+            // après la lecture des logs, le détail est dans l'infobulle du statut.
+            _discoveryWarnings = result.Diagnostics.Count;
+            StatusText.ToolTip = _discoveryWarnings > 0
                 ? string.Join("\n", result.Diagnostics.Take(30))
                 : null;
 
             if (_components.Count == 0)
             {
-                Status(Loc.T("st_no_components"));
                 SetBusy(false);
+                Status(Loc.T("st_no_components") + DiscoverySuffix());
                 return;
             }
 
             PopulateFilters();
-            RefreshBtn.IsEnabled = true;
             SetBusy(false); // libère le drapeau « occupé » : sinon RefreshLogsAsync sort aussitôt
-
-            var statusMsg = Loc.F("st_found", _components.Count);
-            if (result.Diagnostics.Count > 0)
-                statusMsg += Loc.F("st_found_diag", result.Diagnostics.Count);
-            Status(statusMsg);
-
             await RefreshLogsAsync();
         }
         catch (Exception ex)
         {
+            SetBusy(false);
+            Status(Loc.T("st_disc_fail"));
             MessageBox.Show(ex.Message, Loc.T("mb_disc_title"),
                             MessageBoxButton.OK, MessageBoxImage.Error);
-            Status(Loc.T("st_disc_fail"));
-            SetBusy(false);
         }
+    }
+
+    private string DiscoverySuffix() =>
+        _discoveryWarnings > 0 ? Loc.F("st_found_diag", _discoveryWarnings) : "";
+
+    private static string SlotName(CredSlot slot) =>
+        slot == CredSlot.Current ? Loc.T("cw_slot_current") : slot.ToString();
+
+    /// <summary>Limite les RDSH aux noms demandés (séparés par ; ou , avec * accepté).</summary>
+    private List<RasComponent> FilterRdsh(List<RasComponent> components, List<string> diagnostics)
+    {
+        var patterns = _rdshFilter.Split(new[] { ';', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        if (patterns.Length == 0 || !_includeRdsh) return components;
+
+        bool Match(string server) => patterns.Any(p =>
+            System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(p, server) ||
+            System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(p, server.Split('.')[0]));
+
+        var kept = components.Where(c => c.Role != Roles.Rdsh || Match(c.Server)).ToList();
+        if (components.Any(c => c.Role == Roles.Rdsh) && kept.All(c => c.Role != Roles.Rdsh))
+            diagnostics.Add(Loc.F("disc_rdsh_nomatch", _rdshFilter));
+        return kept;
+    }
+
+    // ---------- Vues Logs / Authentification ----------
+
+    private void LogsTab_Click(object sender, RoutedEventArgs e) => ShowView(auth: false);
+
+    private async void AuthTab_Click(object sender, RoutedEventArgs e)
+    {
+        ShowView(auth: true);
+        // Si une lecture est en cours, RefreshLogsAsync enchaîne lui-même l'analyse.
+        if (!_authLoaded) await RefreshLogsAsync();
+    }
+
+    private void ShowView(bool auth)
+    {
+        _authMode = auth;
+        AuthPanel.Visibility = auth ? Visibility.Visible : Visibility.Collapsed;
+        LogPanel.Visibility = LogFilterBar.Visibility = auth ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var (btn, active) in new[] { (LogsTab, !auth), (AuthTab, auth) })
+        {
+            btn.SetResourceReference(BackgroundProperty, active ? "Accent" : "ButtonBg");
+            btn.SetResourceReference(ForegroundProperty, active ? "AccentFg" : "Fg");
+        }
+        UpdateShownCount();
     }
 
     // ---------- Lecture des logs ----------
@@ -183,22 +254,36 @@ public partial class MainWindow : Window
         if (_busy || _components.Count == 0) return;
         SetBusy(true, Loc.T("st_reading"));
 
+        // Les journaux Windows ne sont interrogés que pour la vue Authentification.
+        bool withAuth = _authMode;
+        bool ok = false;
         var errors = new List<string>();
-        int filesOk = 0, filesErr = 0;
+        int filesOk = 0, absent = 0;
 
         try
         {
-            var progress = new Progress<string>(s => StatusText.Text = s);
+            var progress = new Progress<string>(s => { if (_busy) StatusText.Text = s; });
+            var components = _components;
+            var plan = _plan;
 
-            var entries = await Task.Run(() =>
+            var (entries, findings) = await Task.Run(() =>
             {
-                using IDisposable? mounts = MountSharesIfNeeded();
                 void Report(LogReaderService.FileResult r)
                 {
-                    if (!r.Ok) { filesErr++; errors.Add($"{r.Server} / {r.File} : {r.Error}"); }
-                    else filesOk++;
+                    switch (r.Status)
+                    {
+                        case LogReaderService.FileStatus.Read: filesOk++; break;
+                        case LogReaderService.FileStatus.Absent: absent++; break;
+                        default: errors.Add($"{r.Server} / {r.File} : {r.Error}"); break;
+                    }
                 }
-                return _reader.ReadAll(_components, Report, progress);
+                var logs = _reader.ReadAll(components, plan, Report, progress);
+                if (!withAuth) return (logs, null);
+
+                var targets = components.Concat(_cfg.DirectoryHosts()).ToList();
+                var events = _events.ReadAll(targets, plan,
+                    err => errors.Add($"{err.Server} / {err.Log} : {err.Error}"), progress);
+                return (logs, (List<AuthFinding>?)_analyzer.Analyze(logs.Concat(events)));
             });
 
             _all.Clear();
@@ -215,40 +300,37 @@ public partial class MainWindow : Window
                 _view.Refresh();
             }
 
+            if (findings != null)
+            {
+                AuthPanel.SetData(findings, errors.Distinct().OrderBy(s => s).ToList());
+                _authLoaded = true;
+            }
+
             PopulateFileFilter();
-            UpdateCounts();
 
-            var errSuffix = filesErr > 0 ? Loc.F("st_done_err", filesErr) : "";
-            Status(Loc.F("st_done", _all.Count, filesOk) + errSuffix);
+            Status(Loc.F("st_done", _all.Count, filesOk) +
+                   (absent > 0 ? Loc.F("st_done_absent", absent) : "") +
+                   (errors.Count > 0 ? Loc.F("st_done_err", errors.Count) : "") +
+                   DiscoverySuffix());
 
-            if (errors.Count > 0)
-                CountText.ToolTip = string.Join("\n", errors.Take(30));
+            CountText.ToolTip = errors.Count > 0
+                ? string.Join("\n", errors.Take(30))
+                : null;
+            ok = true;
         }
         catch (Exception ex)
         {
+            Status(Loc.T("st_read_fail"));
             MessageBox.Show(ex.Message, Loc.T("mb_read_title"),
                             MessageBoxButton.OK, MessageBoxImage.Error);
-            Status(Loc.T("st_read_fail"));
         }
         finally
         {
             SetBusy(false);
         }
-    }
 
-    private IDisposable? MountSharesIfNeeded()
-    {
-        if (!_useAltCreds) return null;
-        // Monte chaque \\serveur\C$ avec les identifiants alternatifs.
-        var mounts = new List<NetworkConnection>();
-        foreach (var srv in _components.Select(c => c.Server).Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (_reader.IsLocal(srv)) continue; // local : accès direct, pas de montage
-            var unc = $@"\\{srv}\{_cfg.AdminShare}";
-            try { mounts.Add(new NetworkConnection(unc, _shareUser, _sharePass)); }
-            catch { /* la lecture remontera l'erreur d'accès par fichier */ }
-        }
-        return new MultiDispose(mounts);
+        // La vue Authentification a été ouverte pendant la lecture : on complète l'analyse.
+        if (ok && _authMode && !_authLoaded) await RefreshLogsAsync();
     }
 
     // ---------- Filtrage ----------
@@ -286,8 +368,18 @@ public partial class MainWindow : Window
             FileFilter.SelectedIndex = 0;
     }
 
-    private void Filter_Changed(object sender, RoutedEventArgs e) => _view?.Refresh();
-    private void Filter_Changed(object sender, TextChangedEventArgs e) => _view?.Refresh();
+    private void Filter_Changed(object sender, RoutedEventArgs e)
+    {
+        _view?.Refresh();
+        UpdateShownCount();
+    }
+
+    private void Filter_Changed(object sender, TextChangedEventArgs e)
+    {
+        _view?.Refresh();
+        AuthPanel.SetSearch(SearchBox.Text);
+        UpdateShownCount();
+    }
 
     private void Filter_Changed(object sender, SelectionChangedEventArgs e)
     {
@@ -296,6 +388,7 @@ public partial class MainWindow : Window
             UpdateServerFilterForRole();
 
         _view?.Refresh();
+        UpdateShownCount();
     }
 
     /// <summary>
@@ -319,8 +412,10 @@ public partial class MainWindow : Window
         ServerFilter.Items.Add(Loc.T("filter_all"));
         foreach (var s in servers) ServerFilter.Items.Add(s);
 
-        if (current != null && servers.Contains(current, StringComparer.OrdinalIgnoreCase))
-            ServerFilter.SelectedItem = current;
+        // Un même serveur peut avoir une casse différente selon le rôle.
+        var match = servers.FirstOrDefault(x => string.Equals(x, current, StringComparison.OrdinalIgnoreCase));
+        if (match != null)
+            ServerFilter.SelectedItem = match;
         else
             ServerFilter.SelectedIndex = 0;
     }
@@ -374,7 +469,15 @@ public partial class MainWindow : Window
 
     // ---------- Auto-refresh ----------
 
-    private void AutoRefresh_Changed(object sender, RoutedEventArgs e)
+    private void AutoRefresh_Changed(object sender, RoutedEventArgs e) => UpdateAutoRefreshTimer();
+
+    private void IntervalCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_uiReady) return;
+        UpdateAutoRefreshTimer();
+    }
+
+    private void UpdateAutoRefreshTimer()
     {
         if (AutoRefreshCheck.IsChecked == true)
         {
@@ -385,35 +488,74 @@ public partial class MainWindow : Window
         else _timer.Stop();
     }
 
+    protected override void OnClosed(EventArgs e)
+    {
+        _timer.Stop();
+        _password?.Dispose();
+        _password = null;
+        _plan.Dispose();
+        base.OnClosed(e);
+    }
+
     // ---------- Export CSV ----------
 
     private void Export_Click(object sender, RoutedEventArgs e)
     {
-        if (_view == null) return;
+        if (_authMode ? AuthPanel.Shown == 0 : _view == null) return;
         var dlg = new SaveFileDialog
         {
             Filter = "CSV (*.csv)|*.csv",
-            FileName = $"farmscope_logs_{DateTime.Now:yyyyMMdd_HHmmss}.csv"
+            FileName = $"farmscope_{(_authMode ? "auth" : "logs")}_{DateTime.Now:yyyyMMdd_HHmmss}.csv"
         };
         if (dlg.ShowDialog() != true) return;
 
         var sb = new StringBuilder();
-        sb.AppendLine("Timestamp;Severity;Role;Server;LogFile;Message");
-        foreach (LogEntry le in _view)
+        void Row(params string?[] fields) => sb.AppendLine(string.Join(";", fields.Select(EscapeCsvField)));
+
+        if (_authMode)
         {
-            var msg = le.Message.Replace("\r", " ").Replace("\n", " ").Replace("\"", "\"\"");
-            sb.AppendLine($"{le.TimeDisplay};{le.Severity};{le.Role};{le.Server};{le.LogFile};\"{msg}\"");
+            sb.AppendLine("Timestamp;Stage;User;Server;Role;Source;Code;Cause;Action;Message");
+            foreach (var f in AuthPanel.Visible)
+                Row(f.TimeDisplay, f.StageName, f.User, f.Server, f.Role, f.LogFile, f.Code, f.Title, f.Advice, f.Source.Message);
+        }
+        else
+        {
+            sb.AppendLine("Timestamp;Severity;Role;Server;LogFile;Message");
+            foreach (LogEntry le in _view!)
+                Row(le.TimeDisplay, le.Severity, le.Role, le.Server, le.LogFile, le.Message);
         }
         File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
         Status(Loc.F("st_export", dlg.FileName));
     }
 
+    private static string EscapeCsvField(string? value)
+    {
+        var s = (value ?? "").Replace('\r', ' ').Replace('\n', ' ');
+        var trimmed = s.TrimStart();
+        if (s.Length > 0 && (s[0] is '=' or '+' or '-' or '@' or '\t' ||
+                             (trimmed.Length > 0 && trimmed[0] is '=' or '+' or '-' or '@')))
+        {
+            s = "'" + s;
+        }
+        return "\"" + s.Replace("\"", "\"\"") + "\"";
+    }
+
     // ---------- Utilitaires UI ----------
+
+    private void UpdateShownCount()
+    {
+        if (_authMode)
+        {
+            CountText.Text = Loc.F("st_count_auth", AuthPanel.Shown, AuthPanel.Total);
+            return;
+        }
+        int shown = _view?.Cast<object>().Count() ?? 0;
+        CountText.Text = Loc.F("st_count", shown, _all.Count);
+    }
 
     private void UpdateCounts()
     {
-        int shown = _view?.Cast<object>().Count() ?? 0;
-        CountText.Text = Loc.F("st_count", shown, _all.Count);
+        UpdateShownCount();
 
         // Compteurs live sur les pills de sévérité (sur l'ensemble chargé).
         int err = 0, warn = 0, info = 0, dbg = 0, other = 0;
